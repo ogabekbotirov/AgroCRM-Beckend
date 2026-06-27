@@ -1,6 +1,8 @@
+import asyncio
+import logging
 from typing import AsyncGenerator, Optional
 
-from sqlalchemy import MetaData
+from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -9,6 +11,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 metadata = MetaData()
 
@@ -45,8 +49,20 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    masked_url = str(settings.DATABASE_URL).split("@")[-1] if "@" in str(settings.DATABASE_URL) else str(settings.DATABASE_URL)
+    logger.info(f"Connecting to database... (host: {masked_url})")
+    for attempt in range(5):
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            logger.info("Database connected and tables created")
+            return
+        except Exception as e:
+            logger.warning(f"DB connection attempt {attempt + 1}/5 failed: {e}")
+            if attempt < 4:
+                await asyncio.sleep(3 ** attempt)
+            else:
+                raise
 
 
 async def dispose_engine() -> None:
